@@ -1,0 +1,41 @@
+# Step candidate: lower learning rate for the pretrained backbone, on top of step 8 (resnet18).
+# Step 8's fold curves were noisy (fold 0 swung 0.15-0.54 across epochs): LR
+# 2e-3 was inherited from the SmallCNN schedule and is too hot for fine-tuning
+# an ImageNet-pretrained net, whose features only need gentle adjustment.
+# Dropping to 5e-4 should settle the curves and let the last-epoch checkpoint
+# land in a better place. The one change from step 8 is the learning rate;
+# the warm-up-cosine schedule and everything else are unchanged.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # same resize cache as the reference: no re-prepare needed
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the network sees a grey square of this size, page letterboxed
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  arch: resnet18                 # same as step 8: pretrained backbone
+  dropout: 0.0
+  # The smallcnn keys below are ignored when arch is resnet18.
+  widths: [8, 16, 32, 64]
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20
+  batch_size: 16                 # same as step 8
+  lr: 5.0e-4                     # the one change from step 8 (was 2.0e-3): gentler fine-tuning
+  weight_decay: 0.05             # AdamW, on weights only; biases and norms get none
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, as the reference
+  amp: true                      # bfloat16 on a GPU that supports it, ignored elsewhere
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
