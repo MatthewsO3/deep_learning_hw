@@ -18,7 +18,7 @@ table, marked "no", and the next step builds on the last one that did.
 | # | change | why I expected it to help | config | fold 0 | fold 1 | fold 2 | fold 3 | out-of-fold | kept? |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | 0.169 | 0.184 | 0.230 | 0.178 | 0.194 | yes |
-| 1 | lr 1e-3 (config) | smaller steps, the curves were noisy | `configs/lrle-3.yaml` | 0.173 | 0.184 | 0.230 | 0.174 | 0.194 | no |
+| 1 | lr 1e-3 (config) | smaller steps, the curves were noisy | `configs/lr1e-3.yaml` | 0.182 | 0.192 | 0.234 | 0.181 | 0.200 | no |
 | 2 | | | | | | | | | |
 | 3 | | | | | | | | | |
 | 4 | | | | | | | | | |
