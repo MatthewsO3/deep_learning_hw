@@ -1,0 +1,48 @@
+# Step candidate: a pretrained ResNet-18 backbone, on top of the deeper step (6).
+# Fold 2 (~0.225) resisted every capacity change (lr, dropout, epochs, width,
+# depth: steps 1-6) and geometric augmentation (step 7). It is neither an
+# underfit nor a geometry gap: a 25-50k-weight net trained from scratch on
+# ~1300 photographs cannot learn blur/sharpness features that transfer to that
+# held-out layout. A backbone pretrained on ImageNet brings features that
+# already generalise, which is the matching lever and is allowed by the README.
+# The one grey channel is repeated to three for the pretrained stem; the head
+# is still a single logit, so src/loss.py is unchanged. arch defaults to
+# "smallcnn", so every earlier config and checkpoint still rebuilds unchanged.
+#
+# batch_size 16 (was 32): ResNet-18 at 768 px is heavier; 16 is the safe start
+# on an 8 GB card. If memory allows, 32 is worth a later try.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # same resize cache as the reference: no re-prepare needed
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the network sees a grey square of this size, page letterboxed
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  arch: resnet18                 # the one change: a pretrained backbone (was the implicit smallcnn)
+  dropout: 0.0
+  # The smallcnn keys below are ignored when arch is resnet18; kept so the
+  # file still documents what a smallcnn run would use.
+  widths: [8, 16, 32, 64]
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20
+  batch_size: 16                 # smaller batch: ResNet-18 at 768 px needs the memory
+  lr: 2.0e-3
+  weight_decay: 0.05             # AdamW, on weights only; biases and norms get none
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, as the reference
+  amp: true                      # bfloat16 on a GPU that supports it, ignored elsewhere
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

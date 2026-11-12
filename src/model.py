@@ -79,23 +79,88 @@ class SmallCNN(nn.Module):
         return self.head(self.drop(f)).squeeze(1)
 
 
-def build_model(cfg: dict, prior: float = 0.5) -> SmallCNN:
+class ResNetBackbone(nn.Module):
+    """A torchvision ResNet-18 as the feature extractor, with SmallCNN's contract kept.
+
+    The three things the rest of the pipeline relies on are preserved, so
+    nothing else (loss.py, train.py, predict.py, the checkpoint) changes:
+      * the input is standardised inside the model with the training pixel
+        statistics in `in_mean`/`in_std`, exactly as SmallCNN does;
+      * the one-channel page is repeated to three channels for the pretrained
+        stem (which expects RGB), so the standardisation still applies once;
+      * the convolutional features are pooled by mean and maximum, concatenated,
+        and read by a single-logit head whose bias starts at logit(prior).
+
+    `pretrained` loads ImageNet weights, which is only wanted when a run starts
+    from scratch: when a checkpoint is rebuilt the trained weights come from the
+    state_dict, so load_checkpoint builds with pretrained=False and never
+    re-downloads. The forward pass returns a logit; src/loss.py makes it a
+    prediction.
+    """
+
+    def __init__(
+        self, dropout: float = 0.0, prior: float = 0.5, pretrained: bool = False
+    ):
+        super().__init__()
+        from torchvision.models import ResNet18_Weights, resnet18
+
+        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        net = resnet18(weights=weights)
+        # Everything up to (not including) the global pool and the classifier:
+        # conv1 ... layer4. layer4 outputs 512 channels.
+        self.features = nn.Sequential(
+            net.conv1,
+            net.bn1,
+            net.relu,
+            net.maxpool,
+            net.layer1,
+            net.layer2,
+            net.layer3,
+            net.layer4,
+        )
+        feat = 512
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(2 * feat, 1)
+        self.register_buffer("in_mean", torch.tensor(0.5))
+        self.register_buffer("in_std", torch.tensor(0.25))
+
+        p = min(max(float(prior), 1e-3), 1 - 1e-3)
+        nn.init.normal_(self.head.weight, std=1e-3)
+        nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = (x - self.in_mean) / self.in_std
+        x = x.expand(-1, 3, -1, -1)  # one grey channel -> three, the stem expects RGB
+        f = self.features(x)
+        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
+        return self.head(self.drop(f)).squeeze(1)
+
+
+def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
     m = cfg["model"]
-    # `convs_per_stage` defaults to 1, so configs and checkpoints written
-    # before this knob existed (the reference included) rebuild unchanged.
-    return SmallCNN(
-        m["widths"],
-        m["stem_stride"],
-        m["stem_kernel"],
-        m["dropout"],
-        prior,
-        m.get("convs_per_stage", 1),
-    )
+    # `arch` defaults to "smallcnn", so configs and checkpoints written before
+    # this key existed (the reference included) rebuild unchanged. `pretrained`
+    # is True for a fresh training run and False when load_checkpoint rebuilds.
+    arch = m.get("arch", "smallcnn")
+    if arch == "smallcnn":
+        return SmallCNN(
+            m["widths"],
+            m["stem_stride"],
+            m["stem_kernel"],
+            m["dropout"],
+            prior,
+            m.get("convs_per_stage", 1),
+        )
+    if arch == "resnet18":
+        return ResNetBackbone(m.get("dropout", 0.0), prior, pretrained=pretrained)
+    raise ValueError(f"unknown model.arch: {arch!r}")
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = ck["config"]
-    model = build_model(cfg)
+    # Rebuild the architecture only; the weights come from the state_dict, so a
+    # pretrained backbone must not re-download ImageNet weights here.
+    model = build_model(cfg, pretrained=False)
     model.load_state_dict(ck["state_dict"])
     return model, cfg
