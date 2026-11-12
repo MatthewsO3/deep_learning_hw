@@ -1,0 +1,39 @@
+# Step 3: 20 epochs instead of 12, on top of the reference.
+# Two observations motivate it. (1) The dropout 0.1 step made the score worse,
+# so the model is nearer underfitting than overfitting: more training, not more
+# regularisation, is the lever. (2) In the lr runs the validation RMSE was still
+# drifting down at epoch 12 on several folds. The warm-up-cosine schedule is a
+# fraction of `total`, so lengthening the run also stretches the schedule; the
+# learning rate still ends near zero, just later. Everything else is the
+# reference, so this isolates the single change.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # same resize cache as the reference: no re-prepare needed
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the network sees a grey square of this size, page letterboxed
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  widths: [8, 16, 32, 64]        # the stem's width, then one conv-pool block per further width
+  stem_stride: 4
+  stem_kernel: 7
+  dropout: 0.0
+
+train:
+  epochs: 20                     # the one change from the reference (was 12)
+  batch_size: 32
+  lr: 2.0e-3
+  weight_decay: 0.05             # AdamW, on weights only; biases and norms get none
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it, ignored elsewhere
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
