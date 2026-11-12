@@ -19,7 +19,7 @@ table, marked "no", and the next step builds on the last one that did.
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | 0.169 | 0.184 | 0.230 | 0.178 | 0.194 | yes |
 | 1 | lr 1e-3 (config) | smaller steps, the curves were noisy | `configs/lr1e-3.yaml` | 0.182 | 0.192 | 0.234 | 0.181 | 0.200 | no |
-| 2 | | | | | | | | | |
+| 2 | dropout 0.1 on the pooled features | the reference regularises nothing; train RMSE kept falling while val RMSE stalled, so a small dropout should close the gap | `configs/dropout01.yaml` | 0.177 | 0.185 | 0.232 | 0.176 | 0.196 | no |
 | 3 | | | | | | | | | |
 | 4 | | | | | | | | | |
 
