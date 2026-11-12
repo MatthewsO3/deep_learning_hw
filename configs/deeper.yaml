@@ -1,0 +1,42 @@
+# Step candidate: two convs per stage instead of one, on top of the 20-epoch step (3).
+# Widening the four stages (step 4, `wider`) did not help: fold 0 improved but
+# folds 1-2 got worse, an overfitting signature, not a capacity one. So the
+# lever is representational depth at the same spatial resolution, not width.
+# `convs_per_stage: 2` runs a second 3x3 conv-BN-ReLU at each width before the
+# pool (VGG-style), roughly doubling the depth of the feature extractor while
+# keeping the stem, the pooling (2 * widths[-1] features) and the head
+# unchanged. Built on step 3 (20 epochs), so only convs_per_stage differs from
+# the current best; convs_per_stage defaults to 1, so every earlier config and
+# checkpoint still reconstructs exactly as before.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # same resize cache as the reference: no re-prepare needed
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the network sees a grey square of this size, page letterboxed
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  widths: [8, 16, 32, 64]        # the same widths as the kept step 3
+  stem_stride: 4
+  stem_kernel: 7
+  dropout: 0.0
+  convs_per_stage: 2             # the one change from step 3 (was 1, implicit)
+
+train:
+  epochs: 20                     # same as the kept step 3
+  batch_size: 32
+  lr: 2.0e-3
+  weight_decay: 0.05             # AdamW, on weights only; biases and norms get none
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it, ignored elsewhere
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

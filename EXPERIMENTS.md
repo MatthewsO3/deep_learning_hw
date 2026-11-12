@@ -23,6 +23,7 @@ table, marked "no", and the next step builds on the last one that did.
 | 3 | 20 epochs instead of 12 | dropout hurt, so the model underfits; val RMSE was still drifting down at epoch 12 | `configs/epochs20.yaml` | 0.168 | 0.178 | 0.226 | 0.171 | 0.189 | yes |
 | 4 | double the width `[8,16,32,64]`->`[16,32,64,128]`, on step 3 | sparse family underfit, so more capacity should fit it | `configs/wider.yaml` | 0.163 | 0.179 | 0.230 | 0.177 | 0.192 | no |
 | 5 | weight decay 0.05->0.01, on step 3 | let the weights fit the label tails the model regresses away from | `configs/wd01.yaml` | 0.165 | 0.179 | 0.228 | 0.169 | 0.189 | no |
+| 6 | two convs per stage (`convs_per_stage: 2`), on step 3 | widening the four stages (step 4) helped fold 0 but hurt folds 1-2 (overfitting, not capacity); add representational depth at the same spatial resolution instead | `configs/deeper.yaml` | 0.158 | 0.169 | 0.225 | 0.168 | 0.185 | yes |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.

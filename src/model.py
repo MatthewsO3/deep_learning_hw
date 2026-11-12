@@ -3,6 +3,7 @@
 The network returns a logit. Turning that into a usability prediction is the
 job of src/loss.py, so that the loss and the prediction can never disagree.
 """
+
 from __future__ import annotations
 
 import math
@@ -12,7 +13,9 @@ import torch
 import torch.nn as nn
 
 
-def conv_block(c_in: int, c_out: int, stride: int = 1, kernel: int = 3) -> nn.Sequential:
+def conv_block(
+    c_in: int, c_out: int, stride: int = 1, kernel: int = 3
+) -> nn.Sequential:
     """Convolution, BatchNorm, ReLU. No bias in the convolution: the norm would subtract it again."""
     return nn.Sequential(
         nn.Conv2d(c_in, c_out, kernel, stride=stride, padding=kernel // 2, bias=False),
@@ -26,22 +29,34 @@ class SmallCNN(nn.Module):
 
     The 7 x 7 stride-4 stem reads every pixel of the 768 px page and hands a
     192 px map to the blocks; that is what made 768 px affordable in lab 4.
-    The pooling concatenates the mean over all positions ("how sharp is the
-    page overall") with the maximum ("how strong is the strongest response
-    anywhere"). The forward pass returns a logit; src/loss.py turns it into a
-    prediction.
+    Each block runs `convs_per_stage` 3 x 3 convs at one width before halving
+    the map (1 is lab 4's net; 2 is a VGG-style deeper stage at the same
+    spatial resolution). The pooling concatenates the mean over all positions
+    ("how sharp is the page overall") with the maximum ("how strong is the
+    strongest response anywhere"). The forward pass returns a logit;
+    src/loss.py turns it into a prediction.
 
     The network standardises its own input with the mean and standard
     deviation of the training pixels, stored in the checkpoint, so that
     prediction cannot forget to do it.
     """
 
-    def __init__(self, widths=(8, 16, 32, 64), stem_stride: int = 4, stem_kernel: int = 7,
-                 dropout: float = 0.0, prior: float = 0.5):
+    def __init__(
+        self,
+        widths=(8, 16, 32, 64),
+        stem_stride: int = 4,
+        stem_kernel: int = 7,
+        dropout: float = 0.0,
+        prior: float = 0.5,
+        convs_per_stage: int = 1,
+    ):
         super().__init__()
         layers = [conv_block(1, widths[0], stride=stem_stride, kernel=stem_kernel)]
         for c_in, c_out in zip(widths[:-1], widths[1:], strict=True):
-            layers += [conv_block(c_in, c_out), nn.MaxPool2d(2)]
+            layers.append(conv_block(c_in, c_out))
+            for _ in range(convs_per_stage - 1):
+                layers.append(conv_block(c_out, c_out))
+            layers.append(nn.MaxPool2d(2))
         self.features = nn.Sequential(*layers)
         self.drop = nn.Dropout(dropout)
         self.head = nn.Linear(2 * widths[-1], 1)
@@ -66,7 +81,16 @@ class SmallCNN(nn.Module):
 
 def build_model(cfg: dict, prior: float = 0.5) -> SmallCNN:
     m = cfg["model"]
-    return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
+    # `convs_per_stage` defaults to 1, so configs and checkpoints written
+    # before this knob existed (the reference included) rebuild unchanged.
+    return SmallCNN(
+        m["widths"],
+        m["stem_stride"],
+        m["stem_kernel"],
+        m["dropout"],
+        prior,
+        m.get("convs_per_stage", 1),
+    )
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
