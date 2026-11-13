@@ -1,0 +1,40 @@
+# Step candidate: dropout 0.3 on the pooled features, on top of step 9 (resnet18 + lr 5e-4).
+# Step 9 won big (OOF 0.151) but opened a clear train/val gap: train RMSE dives
+# to ~0.08 by epoch 20 while val sits at ~0.14-0.17, so the model overfits the
+# last epochs. The backbone's head reads the mean+max pooled features through a
+# Dropout layer that has been 0 so far; 0.3 should regularise the head without
+# touching the fit's capacity. The one change from step 9 is model.dropout.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # same resize cache as the reference: no re-prepare needed
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the network sees a grey square of this size, page letterboxed
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  arch: resnet18                 # same as step 9: pretrained backbone
+  dropout: 0.3                   # the one change from step 9 (was 0.0): regularise the head
+  # The smallcnn keys below are ignored when arch is resnet18.
+  widths: [8, 16, 32, 64]
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20
+  batch_size: 16                 # same as step 9
+  lr: 5.0e-4                     # same as step 9
+  weight_decay: 0.05             # AdamW, on weights only; biases and norms get none
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, as the reference
+  amp: true                      # bfloat16 on a GPU that supports it, ignored elsewhere
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

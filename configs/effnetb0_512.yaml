@@ -1,0 +1,46 @@
+# Step candidate: EfficientNet-B0 backbone, on top of step 9 (resnet18 + lr 5e-4, OOF 0.151).
+# Everything built on ResNet-18 at 768 px has clustered at 0.151 CV / 0.163
+# public (wd, dropout, TTA, 4-fold ensemble all landed 0.163-0.169): the
+# backbone is the ceiling, not the tuning. A bigger ResNet (34/50) does not fit
+# 768 px on 8 GB. EfficientNet-B0 has stronger ImageNet features than ResNet-18.
+# It is parameter-light (~5M) but activation-heavy at 768 px (it keeps
+# high-resolution maps through its early blocks), so at 768 px it thrashes 8 GB
+# even at batch 8. So this is EXPLORATORY: two coupled changes from step 9, the
+# backbone AND the resolution. 512 px (44% the pixels of 768) lets effnet-b0 fit
+# at batch 16, and the label's blur signal should mostly survive (the README
+# says it dies by 256 px). The experiment: do stronger features at 512 px beat
+# ResNet-18's weaker features at 768 px (step 9, 0.151)? If it wins we note it is
+# a bundle; the resolution drop is forced by the 8 GB card.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 512                # down from 768: lets effnet-b0 fit 8 GB at batch 16
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: efficientnet_b0          # the one change from step 9 (was resnet18)
+  dropout: 0.0
+  widths: [8, 16, 32, 64]        # ignored when arch is a pretrained backbone
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20
+  batch_size: 16                 # fits at 512 px
+  lr: 5.0e-4                     # step 9's gentle fine-tuning LR
+  weight_decay: 0.05             # step 9's decay (0.1 did not clearly help)
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake

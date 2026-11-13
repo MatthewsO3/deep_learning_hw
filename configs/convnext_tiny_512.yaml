@@ -1,0 +1,42 @@
+# Step candidate: ConvNeXt-tiny backbone at 512 px, on top of row 12 (effnet-b0 @512, OOF 0.141).
+# Stronger features won the last real gain (resnet18 -> effnet-b0, 0.151 ->
+# 0.141). ConvNeXt-tiny is a clear step above EfficientNet-B0 in ImageNet
+# quality, and at 512 px should fit the 8 GB card (confirmed by an early memory
+# check before the fold runs). Two uses: a likely-stronger single model, and a
+# genuinely decorrelated third member for a cross-architecture ensemble
+# (ResNet18@768 + EffNetB0@512 + ConvNeXt@512). Recipe is step 9's
+# (lr 5e-4, wd 0.05, 20 epochs, batch 16); the one change from row 12 is the
+# backbone.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 512
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: convnext_tiny            # the one change from row 12 (was efficientnet_b0)
+  dropout: 0.0
+  widths: [8, 16, 32, 64]        # ignored when arch is a pretrained backbone
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20
+  batch_size: 16
+  lr: 5.0e-4
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake

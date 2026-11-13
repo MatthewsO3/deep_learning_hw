@@ -1,0 +1,46 @@
+# EXPLORATORY bundle (one-change rule suspended), on top of step 9
+# (resnet18 + lr 5e-4, OOF 0.151). A bigger backbone (resnet34/50) does not fit
+# 768 px on this 8 GB card, so we stay on resnet18 and pull the memory-free
+# levers. Kaggle told us step 9 is 0.151 CV -> 0.163 public: the gap is
+# generalisation, not fit, so both levers target that.
+#   1. weight_decay 0.05 -> 0.1: the overfitting (steps 9, 10) is in the
+#      backbone; more decay on the weights should tighten the CV->public gap;
+#   2. tta true: average each prediction with its left-right mirror (geometry
+#      only, label-preserving), at validation and submission alike, so the OOF
+#      measures exactly what the submission does.
+# If this beats 0.151 clearly we decompose it into single-change steps before
+# anything counts in the log.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 768
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: resnet18                 # same as step 9: the backbone that fits 8 GB at 768 px
+  dropout: 0.0
+  widths: [8, 16, 32, 64]        # ignored when arch is a resnet
+  stem_stride: 4
+  stem_kernel: 7
+  convs_per_stage: 2
+
+train:
+  epochs: 20                     # same as step 9
+  batch_size: 16                 # same as step 9
+  lr: 5.0e-4                     # same as step 9
+  weight_decay: 0.1              # lever 1: more decay on the backbone (was 0.05)
+  warmup: 0.1
+  max_shift: 16
+  tta: true                      # lever 2: mirror test-time augmentation
+  amp: true
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake

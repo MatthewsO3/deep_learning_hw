@@ -99,15 +99,27 @@ class ResNetBackbone(nn.Module):
     """
 
     def __init__(
-        self, dropout: float = 0.0, prior: float = 0.5, pretrained: bool = False
+        self,
+        arch: str = "resnet18",
+        dropout: float = 0.0,
+        prior: float = 0.5,
+        pretrained: bool = False,
     ):
         super().__init__()
-        from torchvision.models import ResNet18_Weights, resnet18
+        import torchvision.models as tv
 
-        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
-        net = resnet18(weights=weights)
+        # (constructor, ImageNet weights, channels out of layer4) per arch.
+        table = {
+            "resnet18": (tv.resnet18, tv.ResNet18_Weights.IMAGENET1K_V1, 512),
+            "resnet34": (tv.resnet34, tv.ResNet34_Weights.IMAGENET1K_V1, 512),
+            "resnet50": (tv.resnet50, tv.ResNet50_Weights.IMAGENET1K_V1, 2048),
+        }
+        if arch not in table:
+            raise ValueError(f"unknown resnet arch: {arch!r}")
+        ctor, w, feat = table[arch]
+        net = ctor(weights=w if pretrained else None)
         # Everything up to (not including) the global pool and the classifier:
-        # conv1 ... layer4. layer4 outputs 512 channels.
+        # conv1 ... layer4.
         self.features = nn.Sequential(
             net.conv1,
             net.bn1,
@@ -118,7 +130,67 @@ class ResNetBackbone(nn.Module):
             net.layer3,
             net.layer4,
         )
-        feat = 512
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(2 * feat, 1)
+        self.register_buffer("in_mean", torch.tensor(0.5))
+        self.register_buffer("in_std", torch.tensor(0.25))
+
+        p = min(max(float(prior), 1e-3), 1 - 1e-3)
+        nn.init.normal_(self.head.weight, std=1e-3)
+        nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = (x - self.in_mean) / self.in_std
+        x = x.expand(-1, 3, -1, -1)  # one grey channel -> three, the stem expects RGB
+        f = self.features(x)
+        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
+        return self.head(self.drop(f)).squeeze(1)
+
+
+class PretrainedBackbone(nn.Module):
+    """A torchvision model whose `.features` is the extractor, with SmallCNN's contract kept.
+
+    EfficientNet and ConvNeXt both expose their convolutional stack as
+    `net.features` and their width as the channels that stack outputs. The same
+    three guarantees as ResNetBackbone hold (self-standardised input, grey
+    repeated to three channels, mean+max pool into a single-logit head), so
+    nothing else in the pipeline changes. `pretrained` loads ImageNet weights at
+    train time only; load_checkpoint rebuilds with pretrained=False.
+    """
+
+    def __init__(
+        self,
+        arch: str = "efficientnet_b0",
+        dropout: float = 0.0,
+        prior: float = 0.5,
+        pretrained: bool = False,
+    ):
+        super().__init__()
+        import torchvision.models as tv
+
+        # (constructor, ImageNet weights, channels out of .features) per arch.
+        table = {
+            "efficientnet_b0": (
+                tv.efficientnet_b0,
+                tv.EfficientNet_B0_Weights.IMAGENET1K_V1,
+                1280,
+            ),
+            "efficientnet_b1": (
+                tv.efficientnet_b1,
+                tv.EfficientNet_B1_Weights.IMAGENET1K_V1,
+                1280,
+            ),
+            "convnext_tiny": (
+                tv.convnext_tiny,
+                tv.ConvNeXt_Tiny_Weights.IMAGENET1K_V1,
+                768,
+            ),
+        }
+        if arch not in table:
+            raise ValueError(f"unknown pretrained arch: {arch!r}")
+        ctor, w, feat = table[arch]
+        net = ctor(weights=w if pretrained else None)
+        self.features = net.features  # the convolutional stack, no classifier
         self.drop = nn.Dropout(dropout)
         self.head = nn.Linear(2 * feat, 1)
         self.register_buffer("in_mean", torch.tensor(0.5))
@@ -151,8 +223,12 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
             prior,
             m.get("convs_per_stage", 1),
         )
-    if arch == "resnet18":
-        return ResNetBackbone(m.get("dropout", 0.0), prior, pretrained=pretrained)
+    if arch in ("resnet18", "resnet34", "resnet50"):
+        return ResNetBackbone(arch, m.get("dropout", 0.0), prior, pretrained=pretrained)
+    if arch in ("efficientnet_b0", "efficientnet_b1", "convnext_tiny"):
+        return PretrainedBackbone(
+            arch, m.get("dropout", 0.0), prior, pretrained=pretrained
+        )
     raise ValueError(f"unknown model.arch: {arch!r}")
 
 
