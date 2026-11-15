@@ -154,9 +154,14 @@ def main() -> None:
     model.to(dev)
 
     # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
-    # scheduler is stepped after every batch, so `total` counts batches.
+    # scheduler is stepped once per optimiser step, so `total` counts optimiser
+    # steps. With gradient accumulation there are ceil(batches / grad_accum)
+    # steps per epoch, not one per batch. grad_accum defaults to 1, so without
+    # accumulation `total` equals the old batches-per-run and runs are unchanged.
     opt = torch.optim.AdamW(param_groups(model, t["weight_decay"]), lr=t["lr"])
-    total = t["epochs"] * len(train_dl)
+    _accum = int(t.get("grad_accum", 1))
+    steps_per_epoch = math.ceil(len(train_dl) / _accum)
+    total = t["epochs"] * steps_per_epoch
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: lr_at(s, total, t["warmup"])
     )
@@ -168,29 +173,40 @@ def main() -> None:
     use_fp16 = amp_dtype(dev, t["amp"]) == torch.float16
     scaler = torch.cuda.amp.GradScaler(enabled=use_fp16)
 
+    # Gradient accumulation: step the optimiser once every `grad_accum`
+    # micro-batches, so the effective batch is batch_size * grad_accum. This
+    # lets a big model train at batch_size 4 on a small GPU while keeping the
+    # dynamics (and the lr) of the larger effective batch. Default 1 = no
+    # accumulation, so every earlier run is byte-for-byte unchanged.
+    accum = int(t.get("grad_accum", 1))
+
     log = []
     for epoch in range(1, t["epochs"] + 1):
         model.train()  # BatchNorm uses batch statistics
         start, losses = time.time(), []
-        for x, y in train_dl:
+        opt.zero_grad(set_to_none=True)
+        for step, (x, y) in enumerate(train_dl):
             x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
-            # The forward pass in bfloat16 where the GPU supports it (faster,
-            # half the memory); the loss in full precision.
+            # The forward pass in mixed precision where the GPU supports it;
+            # the loss in full precision (src/loss.py casts before the sigmoid).
             with autocast(dev, t["amp"]):
                 logit = model(x)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
             loss = loss_fn(logit, y)
-            opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
-            # Unscale before clipping so the gradient norm is in real units;
-            # clipping at 1 stops a single bad batch from making a huge step.
-            scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(opt)
-            scaler.update()
-            sched.step()
             losses.append(loss.item())
+            # Divide by accum so the summed gradient over the window equals the
+            # mean gradient of one effective batch.
+            scaler.scale(loss / accum).backward()
+            # Step only at the end of each accumulation window (and at the very
+            # end of the epoch, so a trailing partial window is not dropped).
+            if (step + 1) % accum == 0 or (step + 1) == len(train_dl):
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad(set_to_none=True)
+                sched.step()
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
         # computed after the epoch on every photograph of the held-out fold.
