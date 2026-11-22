@@ -59,10 +59,24 @@ commit, so they are hosted; verify each with its SHA-256 after download.
 | `convnext_small_768.pt` | ConvNeXt-small @768 | 197,952,871 (188.8 MB) | `8870BBD1D4DD9B76411C94F909C24C16055F4AB5CFD6B8C3BE350978FEA64F18` |
 | `convnext_base_768.pt`  | ConvNeXt-base @768  | 350,400,039 (334.2 MB) | `88D2105A31BE95116BCD4F63D435569AFCC00E1CD88A85FE3A3803D08F824A43` |
 
-> **TODO (you):** upload the three `.pt` files (they are in `final_models/`
-> locally) to a host and put the download links here. Each `.pt` is a normal
-> `torch.save` checkpoint carrying its own config, so `src.model.load_checkpoint`
-> rebuilds the right architecture; `src.predict` then takes them directly.
+**Download:** all three checkpoints are in this Google Drive folder —
+<https://drive.google.com/drive/folders/1kSiYHro9L4x5d2EeOH6H540eKVSbc5uy?usp=sharing>.
+After downloading, verify each file against the SHA-256 above, then place the
+three `.pt` files in `final_models/` (or anywhere) and point `src.predict` at
+them. Each `.pt` is a normal `torch.save` checkpoint carrying its own config,
+so `src.model.load_checkpoint` rebuilds the right architecture automatically.
+
+To go straight from the downloaded checkpoints to the selected submission
+(no retraining):
+
+```bash
+docker compose run --rm dev python -m src.predict final_models/convnext_tiny_768.pt  --out submissions/tiny768.csv
+docker compose run --rm dev python -m src.predict final_models/convnext_small_768.pt --out submissions/small768.csv
+docker compose run --rm dev python -m src.predict final_models/convnext_base_768.pt  --out submissions/base768.csv
+docker compose run --rm dev python scripts/ensemble_csv.py \
+  submissions/tiny768.csv submissions/small768.csv submissions/base768.csv \
+  --weights 3,1,1 --out submissions/ens768_311.csv
+```
 
 ---
 
