@@ -185,6 +185,16 @@ class PretrainedBackbone(nn.Module):
                 tv.ConvNeXt_Tiny_Weights.IMAGENET1K_V1,
                 768,
             ),
+            "convnext_small": (
+                tv.convnext_small,
+                tv.ConvNeXt_Small_Weights.IMAGENET1K_V1,
+                768,
+            ),
+            "convnext_base": (
+                tv.convnext_base,
+                tv.ConvNeXt_Base_Weights.IMAGENET1K_V1,
+                1024,
+            ),
         }
         if arch not in table:
             raise ValueError(f"unknown pretrained arch: {arch!r}")
@@ -225,7 +235,13 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
         )
     if arch in ("resnet18", "resnet34", "resnet50"):
         return ResNetBackbone(arch, m.get("dropout", 0.0), prior, pretrained=pretrained)
-    if arch in ("efficientnet_b0", "efficientnet_b1", "convnext_tiny"):
+    if arch in (
+        "efficientnet_b0",
+        "efficientnet_b1",
+        "convnext_tiny",
+        "convnext_small",
+        "convnext_base",
+    ):
         return PretrainedBackbone(
             arch, m.get("dropout", 0.0), prior, pretrained=pretrained
         )
