@@ -1,4 +1,72 @@
-# The reference solution
+# Snap or Retake — my solution
+
+**Selected submission:** `submissions/ens768_311.csv` — public RMSE **0.14712**
+(reference 0.210; ~30 % below it, clearing the signature bar of 0.157 with
+margin). It is a weighted ensemble of three ImageNet-pretrained ConvNeXt
+backbones fine-tuned on grey 768 px pages, averaged **tiny : small : base =
+3 : 1 : 1**.
+
+The experiment log from the reference to this submission is in
+`EXPERIMENTS.md`. The short version of the path: reference 0.194 → 20 epochs →
+deeper small-CNN → pretrained ResNet-18 → gentler LR (0.151 CV) → stronger
+pretrained backbones (EfficientNet-B0, ConvNeXt) at the resolution the card
+could fit → full-resolution 768 px ConvNeXt on a larger GPU → the 3-model
+ensemble. The decisive levers were **pretrained features** and **input
+resolution**; tuning knobs (dropout, weight decay, epochs) were noise on this
+data, and *more backbone capacity overfit* ~1400 training images, so the
+smallest backbone (tiny) is weighted most.
+
+## Reproduce the selected submission
+
+The three backbones are trained at 768 px, which needs a GPU with **≥16 GB**
+(an 8 GB card cannot fit them; these were trained on a Kaggle T4, see
+`kaggle_local_try.ipynb` for the exact Kaggle flow and its hard-won settings).
+On a ≥16 GB CUDA GPU, from the repo root with the data in place
+(`data/raw/`, then `python -m src.prepare`):
+
+```bash
+# train each backbone on all the training data (--fold all)
+docker compose run --rm dev python -m src.train --fold all --config configs/convnext_tiny_768.yaml  --out models/ct768
+docker compose run --rm dev python -m src.train --fold all --config configs/convnext_small_768.yaml --out models/cs768
+docker compose run --rm dev python -m src.train --fold all --config configs/convnext_base_768.yaml  --out models/cb768
+
+# one submission per model
+docker compose run --rm dev python -m src.predict models/ct768/smallcnn_768_foldall_seed42.pt --out submissions/tiny768.csv
+docker compose run --rm dev python -m src.predict models/cs768/smallcnn_768_foldall_seed42.pt --out submissions/small768.csv
+docker compose run --rm dev python -m src.predict models/cb768/smallcnn_768_foldall_seed42.pt --out submissions/base768.csv
+
+# the 3:1:1 weighted ensemble = the selected submission
+docker compose run --rm dev python scripts/ensemble_csv.py \
+  submissions/tiny768.csv submissions/small768.csv submissions/base768.csv \
+  --weights 3,1,1 --out submissions/ens768_311.csv
+```
+
+**GPU notes carried over from the Kaggle runs** (in the configs): ConvNeXt
+uses LayerNorm, so small/base at 768 px train fine at `batch_size: 4` with
+`grad_accum: 4` (effective batch 16) when memory is tight; tiny fits
+`batch_size: 8`. On a card without bfloat16 (e.g. a T4), set `amp: false`
+(full precision) — half precision there hit a cuDNN conv bug. On a bfloat16
+GPU leave `amp: true`.
+
+## The selected submission's checkpoints (rule 3)
+
+The three trained checkpoints behind `ens768_311.csv`. They are too large to
+commit, so they are hosted; verify each with its SHA-256 after download.
+
+| checkpoint | arch | size (bytes) | SHA-256 |
+|---|---|---|---|
+| `convnext_tiny_768.pt`  | ConvNeXt-tiny @768  | 111,351,619 (106.2 MB) | `B70339B8452F49A8FEAB1463834B20E66BC66562AD9421A3C892B1093961ADE7` |
+| `convnext_small_768.pt` | ConvNeXt-small @768 | 197,952,871 (188.8 MB) | `8870BBD1D4DD9B76411C94F909C24C16055F4AB5CFD6B8C3BE350978FEA64F18` |
+| `convnext_base_768.pt`  | ConvNeXt-base @768  | 350,400,039 (334.2 MB) | `88D2105A31BE95116BCD4F63D435569AFCC00E1CD88A85FE3A3803D08F824A43` |
+
+> **TODO (you):** upload the three `.pt` files (they are in `final_models/`
+> locally) to a host and put the download links here. Each `.pt` is a normal
+> `torch.save` checkpoint carrying its own config, so `src.model.load_checkpoint`
+> rebuilds the right architecture; `src.predict` then takes them directly.
+
+---
+
+# The reference solution (original README below)
 
 This is the model behind the **Reference solution** line on the leaderboard of
 the **Snap or Retake: Document Photo Usability** competition, and a repository
